@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Clip Reactive</title>
+<title>Beat Sequence Clips</title>
 <style>
   :root { --bg:#0f0f0f; --panel:#1a1a1a; --text:#e8e8e8; --muted:#888; --accent:#e85d04; --border:#2a2a2a; }
   * { box-sizing: border-box; }
@@ -21,7 +21,7 @@
   button.primary { background:var(--accent); border-color:var(--accent); }
   input[type="file"] { font-size:12px; margin-top:4px; }
   #stage { flex:1; display:flex; align-items:center; justify-content:center; background:#000; position:relative; overflow:hidden; }
-  video { position:absolute; max-width:100%; max-height:100%; object-fit:contain; opacity:0; transition:opacity 0.08s linear; }
+  video { position:absolute; max-width:100%; max-height:100%; object-fit:contain; opacity:0; }
   video.active { opacity:1; }
   .hint { font-size:11px; color:var(--muted); margin-top:8px; line-height:1.4; }
   #exit-fs { display:none; position:absolute; top:12px; right:12px; z-index:10000; width:auto; padding:8px 14px; background:rgba(0,0,0,0.6); border:1px solid #444; }
@@ -30,68 +30,60 @@
 </head>
 <body>
 <div id="sidebar">
-  <h1>Clip Reactive</h1>
-  <div class="sub">Short clips on bass / mid / ambient</div>
+  <h1>Beat Sequence</h1>
+  <div class="sub">Cycle clips on the beat</div>
   <div class="section">
     <h2>Audio</h2>
-    <label>Load audio (or Suno video)</label>
+    <label>Load audio</label>
     <input type="file" id="audio-file" accept="audio/*,video/*">
     <button id="play-btn" onclick="togglePlayback()" disabled>Play</button>
     <button onclick="toggleFullscreen()">Fullscreen</button>
-    <div class="status" id="status">Ambient</div>
+    <div class="status" id="status">BPM: —</div>
   </div>
   <div class="section">
     <h2>Clips</h2>
-    <label>Ambient / Base</label>
-    <input type="file" id="clip-a" accept="video/*">
-    <label>Bass</label>
-    <input type="file" id="clip-b" accept="video/*">
-    <label>Mid / Drums</label>
-    <input type="file" id="clip-c" accept="video/*">
+    <label>Clip 1</label>
+    <input type="file" id="clip-1" accept="video/*">
+    <label>Clip 2</label>
+    <input type="file" id="clip-2" accept="video/*">
+    <label>Clip 3</label>
+    <input type="file" id="clip-3" accept="video/*">
   </div>
   <div class="section">
-    <h2>Triggers</h2>
-    <label>Bass Threshold <span class="value" id="v-bass">0.38</span></label>
-    <input type="range" id="bass-th" min="0.1" max="0.8" step="0.01" value="0.22">
-    <label>Mid Threshold <span class="value" id="v-mid">0.32</span></label>
-    <input type="range" id="mid-th" min="0.1" max="0.8" step="0.01" value="0.18">
-    <label>Sensitivity <span class="value" id="v-sens">1.0</span></label>
-    <input type="range" id="sens" min="0.3" max="2" step="0.05" value="1.0">
-    <label>Hold (s) <span class="value" id="v-hold">0.28</span></label>
-    <input type="range" id="hold" min="0.1" max="1" step="0.05" value="0.22">
+    <h2>Beat</h2>
+    <label>Sensitivity <span class="value" id="v-sens">1.2</span></label>
+    <input type="range" id="sens" min="0.5" max="2.5" step="0.05" value="1.2">
+    <label>Min Interval (ms) <span class="value" id="v-int">280</span></label>
+    <input type="range" id="interval" min="150" max="600" step="10" value="280">
   </div>
-  <div class="hint">Load audio + up to 3 short clips.<br>Ambient plays by default.<br>Bass and Mid switch in on their bands.<br>Fast cross-fade, low hold for beats.</div>
+  <div class="hint">Detects beats and cycles through the loaded clips in order.<br>Works best with clear rhythmic tracks.</div>
 </div>
 <div id="stage">
   <button id="exit-fs" onclick="toggleFullscreen()">Exit</button>
-  <video id="v-a" loop muted playsinline></video>
-  <video id="v-b" loop muted playsinline></video>
-  <video id="v-c" loop muted playsinline></video>
+  <video id="v1" loop muted playsinline></video>
+  <video id="v2" loop muted playsinline></video>
+  <video id="v3" loop muted playsinline></video>
   <audio id="aud" loop></audio>
 </div>
 <script>
-const videos = {
-  ambient: document.getElementById('v-a'),
-  bass: document.getElementById('v-b'),
-  mid: document.getElementById('v-c')
-};
+const videos = [document.getElementById('v1'), document.getElementById('v2'), document.getElementById('v3')];
 const audioEl = document.getElementById('aud');
 let audioContext, analyser, dataArray, source;
 let isPlaying = false;
-let bass = 0, mid = 0;
-let current = 'ambient';
-let holdUntil = 0;
+let bass = 0;
+let lastBass = 0;
+let beatTimes = [];
+let bpm = 0;
+let clipIndex = 0;
+let lastBeat = 0;
 const controls = {
-  bassTh: document.getElementById('bass-th'),
-  midTh: document.getElementById('mid-th'),
   sens: document.getElementById('sens'),
-  hold: document.getElementById('hold')
+  interval: document.getElementById('interval')
 };
 function updateLabels() {
-  document.getElementById('v-bass').textContent = parseFloat(controls.bassTh.value).toFixed(2);
-  document.getElementById('v-mid').textContent = parseFloat(controls.midTh.value).toFixed(2);
   document.getElementById('v-sens').textContent = parseFloat(controls.sens.value).toFixed(2);
-  document.getElementById('v-hold').textContent = parseFloat(controls.hold.value).toFixed(2);
+  document.getElementById('v-int').textContent = controls.interval.value;
+  document.getElementById('status').textContent = bpm ? `BPM: ${Math.round(bpm)}` : 'BPM: —';
 }
 function setupAudio() {
   if (!audioContext) {
@@ -107,7 +99,6 @@ document.getElementById('audio-file').addEventListener('change', e => {
   setupAudio();
   const url = URL.createObjectURL(file);
   audioEl.src = url;
-  audioEl.loop = true;
   try {
     source = audioContext.createMediaElementSource(audioEl);
     source.connect(analyser);
@@ -115,26 +106,27 @@ document.getElementById('audio-file').addEventListener('change', e => {
   } catch (err) {}
   document.getElementById('play-btn').disabled = false;
 });
-function loadClip(id, key) {
+function loadClip(id, idx) {
   document.getElementById(id).addEventListener('change', e => {
     const file = e.target.files[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    videos[key].src = url;
-    videos[key].loop = true;
-    videos[key].muted = true;
-    videos[key].play().catch(() => {});
+    videos[idx].src = URL.createObjectURL(file);
+    videos[idx].loop = true;
+    videos[idx].muted = true;
+    videos[idx].play().catch(() => {});
   });
 }
-loadClip('clip-a', 'ambient');
-loadClip('clip-b', 'bass');
-loadClip('clip-c', 'mid');
-function setActive(mode) {
-  Object.keys(videos).forEach(k => {
-    videos[k].classList.toggle('active', k === mode);
-  });
-  current = mode;
-  document.getElementById('status').textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+loadClip('clip-1', 0);
+loadClip('clip-2', 1);
+loadClip('clip-3', 2);
+function setClip(i) {
+  videos.forEach((v, idx) => v.classList.toggle('active', idx === i));
+  const v = videos[i];
+  if (v && v.src) {
+    v.currentTime = 0;
+    v.play().catch(() => {});
+  }
+  clipIndex = i;
 }
 function togglePlayback() {
   if (!audioEl.src) return;
@@ -147,8 +139,8 @@ function togglePlayback() {
     audioEl.play().then(() => {
       isPlaying = true;
       document.getElementById('play-btn').textContent = 'Pause';
-      Object.values(videos).forEach(v => { if (v.src) v.play().catch(() => {}); });
-      setActive('ambient');
+      videos.forEach(v => { if (v.src) v.play().catch(() => {}); });
+      setClip(0);
       requestAnimationFrame(loop);
     });
   }
@@ -157,41 +149,42 @@ function updateAudio() {
   if (!analyser) return;
   analyser.getByteFrequencyData(dataArray);
   const len = dataArray.length;
-  let b = 0, m = 0;
-  for (let i = 0; i < len * 0.18; i++) b += dataArray[i];
-  for (let i = Math.floor(len * 0.18); i < len * 0.55; i++) m += dataArray[i];
-  bass = (b / (len * 0.18 * 255)) || 0;
-  mid = (m / (len * 0.37 * 255)) || 0;
+  let b = 0;
+  for (let i = 0; i < len * 0.2; i++) b += dataArray[i];
+  bass = (b / (len * 0.2 * 255)) || 0;
 }
-let lastSwitch = 0;
+function detectBeat() {
+  const sens = +controls.sens.value;
+  const minInt = +controls.interval.value;
+  const now = performance.now();
+  const energy = bass * sens;
+  const rising = energy > lastBass + 0.08 && energy > 0.25;
+  lastBass = energy * 0.6 + lastBass * 0.4;
+  if (rising && now - lastBeat > minInt) {
+    lastBeat = now;
+    beatTimes.push(now);
+    if (beatTimes.length > 8) beatTimes.shift();
+    if (beatTimes.length >= 4) {
+      const intervals = [];
+      for (let i = 1; i < beatTimes.length; i++) intervals.push(beatTimes[i] - beatTimes[i-1]);
+      const avg = intervals.reduce((a,b)=>a+b,0) / intervals.length;
+      bpm = 60000 / avg;
+    }
+    return true;
+  }
+  return false;
+}
 function loop() {
   if (!isPlaying) return;
   updateAudio();
-  const sens = +controls.sens.value;
-  const b = bass * sens;
-  const m = mid * sens;
-  const now = performance.now() / 1000;
-  const minHold = +controls.hold.value;
-  let next = 'ambient';
-  // Strongest active band wins
-  if (b >= m && b > +controls.bassTh.value && videos.bass.src) next = 'bass';
-  else if (m > +controls.midTh.value && videos.mid.src) next = 'mid';
-  // Respect a short minimum hold so it doesn't flicker
-  if (now - lastSwitch < minHold && next !== current) {
-    next = current;
-  }
-  if (next !== current) {
-    setActive(next);
-    lastSwitch = now;
-    const v = videos[next];
-    if (v && v.src) {
-      v.currentTime = 0;
-      v.play().catch(() => {});
+  if (detectBeat()) {
+    const loaded = videos.filter(v => v.src).length;
+    if (loaded > 1) {
+      clipIndex = (clipIndex + 1) % loaded;
+      setClip(clipIndex);
     }
   }
-  Object.values(videos).forEach(v => {
-    if (v.src && v.paused) v.play().catch(() => {});
-  });
+  videos.forEach(v => { if (v.src && v.paused) v.play().catch(() => {}); });
   updateLabels();
   requestAnimationFrame(loop);
 }
@@ -217,7 +210,7 @@ function toggleFullscreen() {
 document.getElementById('stage').addEventListener('click', showExitTemporarily);
 document.getElementById('stage').addEventListener('touchstart', showExitTemporarily, {passive: true});
 Object.values(controls).forEach(el => el.addEventListener('input', updateLabels));
-setActive('ambient');
+setClip(0);
 updateLabels();
 </script>
 </body>
