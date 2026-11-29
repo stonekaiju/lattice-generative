@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Temporal Region Reactive</title>
+<title>Clip Reactive</title>
 <style>
   :root { --bg:#0f0f0f; --panel:#1a1a1a; --text:#e8e8e8; --muted:#888; --accent:#e85d04; --border:#2a2a2a; }
   * { box-sizing: border-box; }
@@ -21,7 +21,8 @@
   button.primary { background:var(--accent); border-color:var(--accent); }
   input[type="file"] { font-size:12px; margin-top:4px; }
   #stage { flex:1; display:flex; align-items:center; justify-content:center; background:#000; position:relative; overflow:hidden; }
-  video { max-width:100%; max-height:100%; object-fit:contain; }
+  video { position:absolute; max-width:100%; max-height:100%; object-fit:contain; opacity:0; transition:opacity 0.08s linear; }
+  video.active { opacity:1; }
   .hint { font-size:11px; color:var(--muted); margin-top:8px; line-height:1.4; }
   #exit-fs { display:none; position:absolute; top:12px; right:12px; z-index:10000; width:auto; padding:8px 14px; background:rgba(0,0,0,0.6); border:1px solid #444; }
   .status { font-size:12px; color:var(--accent); margin-top:6px; }
@@ -29,56 +30,68 @@
 </head>
 <body>
 <div id="sidebar">
-  <h1>Temporal Regions</h1>
-  <div class="sub">Jump through the clip on bass / mid / treble</div>
+  <h1>Clip Reactive</h1>
+  <div class="sub">Short clips on bass / mid / ambient</div>
   <div class="section">
-    <h2>Media</h2>
-    <label>Load video clip</label>
-    <input type="file" id="media-file" accept="video/*">
+    <h2>Audio</h2>
+    <label>Load audio (or Suno video)</label>
+    <input type="file" id="audio-file" accept="audio/*,video/*">
     <button id="play-btn" onclick="togglePlayback()" disabled>Play</button>
     <button onclick="toggleFullscreen()">Fullscreen</button>
     <div class="status" id="status">Ambient</div>
   </div>
   <div class="section">
+    <h2>Clips</h2>
+    <label>Ambient / Base</label>
+    <input type="file" id="clip-a" accept="video/*">
+    <label>Bass</label>
+    <input type="file" id="clip-b" accept="video/*">
+    <label>Mid / Drums</label>
+    <input type="file" id="clip-c" accept="video/*">
+  </div>
+  <div class="section">
     <h2>Triggers</h2>
-    <label>Bass Threshold <span class="value" id="v-bass">0.4</span></label>
-    <input type="range" id="bass-th" min="0.1" max="0.8" step="0.01" value="0.4">
-    <label>Mid Threshold <span class="value" id="v-mid">0.35</span></label>
-    <input type="range" id="mid-th" min="0.1" max="0.8" step="0.01" value="0.35">
-    <label>Treble Threshold <span class="value" id="v-treble">0.3</span></label>
-    <input type="range" id="treble-th" min="0.1" max="0.8" step="0.01" value="0.3">
+    <label>Bass Threshold <span class="value" id="v-bass">0.38</span></label>
+    <input type="range" id="bass-th" min="0.1" max="0.8" step="0.01" value="0.38">
+    <label>Mid Threshold <span class="value" id="v-mid">0.32</span></label>
+    <input type="range" id="mid-th" min="0.1" max="0.8" step="0.01" value="0.32">
     <label>Sensitivity <span class="value" id="v-sens">1.0</span></label>
     <input type="range" id="sens" min="0.3" max="2" step="0.05" value="1.0">
-    <label>Hold Time (s) <span class="value" id="v-hold">0.6</span></label>
-    <input type="range" id="hold" min="0.15" max="1.5" step="0.05" value="0.35">
+    <label>Hold (s) <span class="value" id="v-hold">0.28</span></label>
+    <input type="range" id="hold" min="0.1" max="1" step="0.05" value="0.28">
   </div>
-  <div class="hint">Ambient loops the start.<br>Mid jumps to the middle.<br>Bass jumps to the end.<br>Returns to ambient after hold time.</div>
+  <div class="hint">Load audio + up to 3 short clips.<br>Ambient plays by default.<br>Bass and Mid switch in on their bands.<br>Fast cross-fade, low hold for beats.</div>
 </div>
 <div id="stage">
   <button id="exit-fs" onclick="toggleFullscreen()">Exit</button>
-  <video id="vid" loop muted playsinline></video>
+  <video id="v-a" loop muted playsinline></video>
+  <video id="v-b" loop muted playsinline></video>
+  <video id="v-c" loop muted playsinline></video>
   <audio id="aud" loop></audio>
 </div>
 <script>
-const video = document.getElementById('vid');
-let audioContext, analyser, dataArray, source, mediaElement;
+const videos = {
+  ambient: document.getElementById('v-a'),
+  bass: document.getElementById('v-b'),
+  mid: document.getElementById('v-c')
+};
+const audioEl = document.getElementById('aud');
+let audioContext, analyser, dataArray, source;
 let isPlaying = false;
-let bass = 0, mid = 0, treble = 0;
-let currentMode = 'ambient';
+let bass = 0, mid = 0;
+let current = 'ambient';
 let holdUntil = 0;
 const controls = {
   bassTh: document.getElementById('bass-th'),
   midTh: document.getElementById('mid-th'),
-  trebleTh: document.getElementById('treble-th'),
   sens: document.getElementById('sens'),
   hold: document.getElementById('hold')
 };
 function updateLabels() {
   document.getElementById('v-bass').textContent = parseFloat(controls.bassTh.value).toFixed(2);
   document.getElementById('v-mid').textContent = parseFloat(controls.midTh.value).toFixed(2);
-  document.getElementById('v-treble').textContent = parseFloat(controls.trebleTh.value).toFixed(2);
   document.getElementById('v-sens').textContent = parseFloat(controls.sens.value).toFixed(2);
-  document.getElementById('v-hold').textContent = parseFloat(controls.hold.value).toFixed(1);
+  document.getElementById('v-hold').textContent = parseFloat(controls.hold.value).toFixed(2);
 }
 function setupAudio() {
   if (!audioContext) {
@@ -88,37 +101,54 @@ function setupAudio() {
     dataArray = new Uint8Array(analyser.frequencyBinCount);
   }
 }
-document.getElementById('media-file').addEventListener('change', e => {
+document.getElementById('audio-file').addEventListener('change', e => {
   const file = e.target.files[0];
   if (!file) return;
   setupAudio();
-  if (mediaElement) mediaElement.pause();
   const url = URL.createObjectURL(file);
-  video.src = url;
-  video.muted = true;
-  const audio = document.getElementById('aud');
-  audio.src = url;
-  audio.loop = true;
-  mediaElement = audio;
-  mediaElement.crossOrigin = 'anonymous';
+  audioEl.src = url;
+  audioEl.loop = true;
   try {
-    source = audioContext.createMediaElementSource(mediaElement);
+    source = audioContext.createMediaElementSource(audioEl);
     source.connect(analyser);
     analyser.connect(audioContext.destination);
   } catch (err) {}
   document.getElementById('play-btn').disabled = false;
 });
+function loadClip(id, key) {
+  document.getElementById(id).addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    videos[key].src = url;
+    videos[key].loop = true;
+    videos[key].muted = true;
+    videos[key].play().catch(() => {});
+  });
+}
+loadClip('clip-a', 'ambient');
+loadClip('clip-b', 'bass');
+loadClip('clip-c', 'mid');
+function setActive(mode) {
+  Object.keys(videos).forEach(k => {
+    videos[k].classList.toggle('active', k === mode);
+  });
+  current = mode;
+  document.getElementById('status').textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+}
 function togglePlayback() {
-  if (!mediaElement) return;
+  if (!audioEl.src) return;
   if (isPlaying) {
-    mediaElement.pause();
+    audioEl.pause();
     isPlaying = false;
     document.getElementById('play-btn').textContent = 'Play';
   } else {
     audioContext.resume();
-    mediaElement.play().then(() => {
+    audioEl.play().then(() => {
       isPlaying = true;
       document.getElementById('play-btn').textContent = 'Pause';
+      Object.values(videos).forEach(v => { if (v.src) v.play().catch(() => {}); });
+      setActive('ambient');
       requestAnimationFrame(loop);
     });
   }
@@ -127,27 +157,11 @@ function updateAudio() {
   if (!analyser) return;
   analyser.getByteFrequencyData(dataArray);
   const len = dataArray.length;
-  let b=0, m=0, t=0;
-  for (let i=0; i<len*0.15; i++) b += dataArray[i];
-  for (let i=Math.floor(len*0.15); i<len*0.5; i++) m += dataArray[i];
-  for (let i=Math.floor(len*0.5); i<len; i++) t += dataArray[i];
-  bass = (b / (len*0.15*255)) || 0;
-  mid = (m / (len*0.35*255)) || 0;
-  treble = (t / (len*0.5*255)) || 0;
-}
-function setRegion(mode) {
-  if (!video.duration) return;
-  const d = video.duration;
-  if (mode === 'ambient') {
-    video.currentTime = 0;
-  } else if (mode === 'mid') {
-    video.currentTime = d * 0.33;
-  } else if (mode === 'bass') {
-    video.currentTime = d * 0.66;
-  }
-  if (video.paused) video.play().catch(() => {});
-  currentMode = mode;
-  document.getElementById('status').textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+  let b = 0, m = 0;
+  for (let i = 0; i < len * 0.18; i++) b += dataArray[i];
+  for (let i = Math.floor(len * 0.18); i < len * 0.55; i++) m += dataArray[i];
+  bass = (b / (len * 0.18 * 255)) || 0;
+  mid = (m / (len * 0.37 * 255)) || 0;
 }
 function loop() {
   if (!isPlaying) return;
@@ -155,22 +169,15 @@ function loop() {
   const sens = +controls.sens.value;
   const b = bass * sens;
   const m = mid * sens;
-  const t = treble * sens;
   const now = performance.now() / 1000;
   const hold = +controls.hold.value;
-  let next = currentMode;
-  if (b > +controls.bassTh.value) next = 'bass';
-  else if (m > +controls.midTh.value) next = 'mid';
-  else if (t > +controls.trebleTh.value) next = 'treble';
+  let next = current;
+  if (b > +controls.bassTh.value && videos.bass.src) next = 'bass';
+  else if (m > +controls.midTh.value && videos.mid.src) next = 'mid';
   else if (now > holdUntil) next = 'ambient';
-  if (next !== currentMode) {
-    setRegion(next);
+  if (next !== current) {
+    setActive(next);
     if (next !== 'ambient') holdUntil = now + hold;
-  }
-  // Keep the active region playing forward
-  if (video.paused) video.play().catch(() => {});
-  if (currentMode === 'ambient' && video.currentTime > video.duration * 0.22) {
-    video.currentTime = 0;
   }
   updateLabels();
   requestAnimationFrame(loop);
@@ -197,6 +204,7 @@ function toggleFullscreen() {
 document.getElementById('stage').addEventListener('click', showExitTemporarily);
 document.getElementById('stage').addEventListener('touchstart', showExitTemporarily, {passive: true});
 Object.values(controls).forEach(el => el.addEventListener('input', updateLabels));
+setActive('ambient');
 updateLabels();
 </script>
 </body>
