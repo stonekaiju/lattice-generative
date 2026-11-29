@@ -52,13 +52,13 @@
   <div class="section">
     <h2>Triggers</h2>
     <label>Bass Threshold <span class="value" id="v-bass">0.38</span></label>
-    <input type="range" id="bass-th" min="0.1" max="0.8" step="0.01" value="0.28">
+    <input type="range" id="bass-th" min="0.1" max="0.8" step="0.01" value="0.22">
     <label>Mid Threshold <span class="value" id="v-mid">0.32</span></label>
-    <input type="range" id="mid-th" min="0.1" max="0.8" step="0.01" value="0.24">
+    <input type="range" id="mid-th" min="0.1" max="0.8" step="0.01" value="0.18">
     <label>Sensitivity <span class="value" id="v-sens">1.0</span></label>
     <input type="range" id="sens" min="0.3" max="2" step="0.05" value="1.0">
     <label>Hold (s) <span class="value" id="v-hold">0.28</span></label>
-    <input type="range" id="hold" min="0.1" max="1" step="0.05" value="0.28">
+    <input type="range" id="hold" min="0.1" max="1" step="0.05" value="0.22">
   </div>
   <div class="hint">Load audio + up to 3 short clips.<br>Ambient plays by default.<br>Bass and Mid switch in on their bands.<br>Fast cross-fade, low hold for beats.</div>
 </div>
@@ -163,6 +163,7 @@ function updateAudio() {
   bass = (b / (len * 0.18 * 255)) || 0;
   mid = (m / (len * 0.37 * 255)) || 0;
 }
+let lastSwitch = 0;
 function loop() {
   if (!isPlaying) return;
   updateAudio();
@@ -170,26 +171,24 @@ function loop() {
   const b = bass * sens;
   const m = mid * sens;
   const now = performance.now() / 1000;
-  const hold = +controls.hold.value;
+  const minHold = +controls.hold.value;
   let next = 'ambient';
-  // Prefer strongest band that is over threshold
-  if (b > +controls.bassTh.value && videos.bass.src) next = 'bass';
+  // Strongest active band wins
+  if (b >= m && b > +controls.bassTh.value && videos.bass.src) next = 'bass';
   else if (m > +controls.midTh.value && videos.mid.src) next = 'mid';
-  // Only hold non-ambient briefly
-  if (current !== 'ambient' && now < holdUntil && next === 'ambient') {
+  // Respect a short minimum hold so it doesn't flicker
+  if (now - lastSwitch < minHold && next !== current) {
     next = current;
   }
   if (next !== current) {
     setActive(next);
-    if (next !== 'ambient') holdUntil = now + hold;
-    // Restart the incoming clip from start for punch
+    lastSwitch = now;
     const v = videos[next];
     if (v && v.src) {
       v.currentTime = 0;
       v.play().catch(() => {});
     }
   }
-  // Keep all loaded clips playing so switches are instant
   Object.values(videos).forEach(v => {
     if (v.src && v.paused) v.play().catch(() => {});
   });
